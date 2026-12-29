@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Particle Stipple Portrait</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: #000;
+      color: #e8ddd0;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    .controls {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      background: rgba(15, 15, 15, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 10px 16px;
+      border-radius: 999px;
+      backdrop-filter: blur(8px);
+      z-index: 10;
+    }
+
+    .controls label,
+    .controls button {
+      background: rgba(255, 255, 255, 0.08);
+      color: #f3e8da;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+
+    .controls label:hover,
+    .controls button:hover {
+      background: rgba(255, 255, 255, 0.18);
+    }
+
+    input[type="file"] {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+
+  <div class="controls">
+    <button id="replayBtn">Replay</button>
+    <button id="zoomBtn">Toggle Zoom</button>
+    <label>
+      Change Image
+      <input type="file" id="imageInput" accept="image/*" />
+    </label>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const imageInput = document.getElementById('imageInput');
+    const replayBtn = document.getElementById('replayBtn');
+    const zoomBtn = document.getElementById('zoomBtn');
+
+    let width, height;
+    let particles = [];
+    let currentImage = null;
+
+    // Camera zoom state
+    let zoom = 1;
+    let targetZoom = 1;
+    let isAutoZooming = false;
+    let focusX = 0;
+    let focusY = 0;
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (currentImage) {
+        buildParticlesFromImage(currentImage);
+      }
+    }
+
+    window.addEventListener('resize', resize);
+    resize();
+
+    class Particle {
+      constructor(targetX, targetY, size, alpha) {
+        this.targetX = targetX;
+        this.targetY = targetY;
+
+        // Start scattered across the screen
+        const angle = Math.random() * Math.PI * 2;
+        const dist = Math.random() * Math.max(width, height) * 0.75;
+        this.x = width / 2 + Math.cos(angle) * dist;
+        this.y = height / 2 + Math.sin(angle) * dist;
+
+        this.size = size;
+        this.alpha = alpha;
+        this.ease = 0.03 + Math.random() * 0.045;
+      }
+
+      update() {
+        this.x += (this.targetX - this.x) * this.ease;
+        this.y += (this.targetY - this.y) * this.ease;
+      }
+
+      draw(ctx) {
+        ctx.fillStyle = `rgba(232, 214, 194, ${this.alpha})`;
+        ctx.fillRect(this.x, this.y, this.size, this.size);
+      }
+    }
+
+    function buildParticlesFromImage(img) {
+      particles = [];
+
+      const off = document.createElement('canvas');
+      const offCtx = off.getContext('2d');
+
+      // Fit portrait nicely within viewport height
+      const maxH = Math.min(height * 0.92, 820);
+      const maxW = Math.min(width * 0.9, 600);
+      const scale = Math.min(maxW / img.width, maxH / img.height);
+      const drawW = Math.floor(img.width * scale);
+      const drawH = Math.floor(img.height * scale);
+
+      off.width = drawW;
+      off.height = drawH;
+      offCtx.drawImage(img, 0, 0, drawW, drawH);
+
+      const imageData = offCtx.getImageData(0, 0, drawW, drawH).data;
+      const offsetX = (width - drawW) / 2;
+      const offsetY = (height - drawH) / 2;
+
+      // Focus zoom squarely on her eyes/face
+      focusX = offsetX + drawW * 0.56;
+      focusY = offsetY + drawH * 0.23;
+
+      const step = 2; // Lower = denser dots, higher = faster
+
+      for (let y = 0; y < drawH; y += step) {
+        for (let x = 0; x < drawW; x += step) {
+          const i = (y * drawW + x) * 4;
+          const r = imageData[i];
+          const g = imageData[i + 1];
+          const b = imageData[i + 2];
+          const a = imageData[i + 3];
+
+          // Skip transparent background
+          if (a < 100) continue;
+
+          // Also skip near-pure white if the PNG has a flattened white background
+          if (r > 246 && g > 246 && b > 246) continue;
+
+          // Perceived luminance (0 to 1)
+          let brightness = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+
+          // Lift darks slightly so hair and deep teal kurta retain texture
+          brightness = Math.pow(brightness, 0.85);
+
+          if (brightness < 0.08) continue;
+
+          if (Math.random() < brightness * 0.95) {
+            const jitterX = (Math.random() - 0.5) * step;
+            const jitterY = (Math.random() - 0.5) * step;
+            const dotSize = 0.95 + Math.random() * 1.1;
+            const alpha = Math.min(1, 0.28 + brightness * 0.72);
+
+            particles.push(
+              new Particle(
+                offsetX + x + jitterX,
+                offsetY + y + jitterY,
+                dotSize,
+                alpha
+              )
+            );
+          }
+        }
+      }
+    }
+
+    function animate() {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, width, height);
+
+      if (isAutoZooming) {
+        targetZoom = 2.8;
+      }
+      zoom += (targetZoom - zoom) * 0.015;
+
+      ctx.save();
+      ctx.translate(focusX, focusY);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-focusX, -focusY);
+
+      for (let i = 0; i < particles.length; i++) {
+        particles[i].update();
+        particles[i].draw(ctx);
+      }
+
+      ctx.restore();
+      requestAnimationFrame(animate);
+    }
+
+    // Automatically load your photo on startup
+    const defaultImg = new Image();
+    defaultImg.onload = () => {
+      currentImage = defaultImg;
+      buildParticlesFromImage(defaultImg);
+    };
+    defaultImg.src = '1000107209.png';
+
+    // Allow swapping images later if you want
+    imageInput.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const img = new Image();
+        img.onload = () => {
+          currentImage = img;
+          zoom = 1;
+          targetZoom = 1;
+          isAutoZooming = false;
+          buildParticlesFromImage(img);
+        };
+        img.src = event.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    replayBtn.addEventListener('click', () => {
+      if (!currentImage) return;
+      zoom = 1;
+      targetZoom = 1;
+      isAutoZooming = false;
+      buildParticlesFromImage(currentImage);
+    });
+
+    zoomBtn.addEventListener('click', () => {
+      isAutoZooming = !isAutoZooming;
+      if (!isAutoZooming) targetZoom = 1;
+    });
+
+    animate();
+  </script>
+</body>
+</html>
